@@ -103,9 +103,7 @@ DOMAIN,mssdk.volces.com,DIRECT
 
 [URL Rewrite]
 # 原模块规则
-^https:\/\/sf3-fe-tos\.pglstatp-toutiao\.com\/obj\/ad-pattern\/ - reject
-^https:\/\/api-cfg\.wtzw\.com\/v\d\/reward\/ - reject
-^https:\/\/api-cfg\.wtzw\.com\/v\d\/adv\/ - reject
+^https:\/\/api-cfg\.wtzw\.com\/v\d\/(?:reward|adv)\/ - reject
 
 # a6-remad / QuMeng 开屏
 ^https:\/\/a6-remad\.qm989\.com\/v3\/(get-splash|get-contract)\/index - reject
@@ -134,8 +132,7 @@ DOMAIN,mssdk.volces.com,DIRECT
 # mssdk.volces.com 与 vod-license-m.volccdn.com 放行，避免影响短剧 VOD 播放许可/状态。
 
 # Kuaishou/KSAd 回退开屏
-^https?:\/\/open\.e\.kuaishou\.(?:com|cn)\/rest\/e\/v3\/open\/univ - reject
-^https?:\/\/open\.e\.kuaishou\.(?:com|cn)\/rest\/e\/v3\/open\/logBatch - reject
+^https?:\/\/open\.e\.kuaishou\.(?:com|cn)\/rest\/e\/v3\/open\/(?:univ|logBatch) - reject
 # gdfp.gifshow.com/rest/infra/gdfp/a/q 放行，避免 KS/Gifshow antispam 初始化异常。
 
 # 04:42 Lite 失效补回：通用广告 SDK 请求与素材；20:13 HAR 证明 get_ads 硬拒绝会卡住短剧预广告/播放门控，因此只硬拒绝 material/check。
@@ -170,9 +167,8 @@ DOMAIN,mssdk.volces.com,DIRECT
 # show-api.1sapp.com/report/v1 放行，避免 crawler/风控配置缺失。
 
 [Body Rewrite]
-# 原模块规则：个人中心功能区广告位
-http-response-jq ^https:\/\/xiaoshuo\.wtzw\.com\/api\/v\d\/user\/my-center\? 'delpaths([["data","func_area",1]])'
-http-response-jq ^https:\/\/xiaoshuo\.wtzw\.com\/api\/v\d\/user\/my-center\? 'delpaths([["data","func_area",2]])'
+# 保留顺序，第二次删除的索引以第一次删除后的数组为准。
+http-response-jq ^https:\/\/xiaoshuo\.wtzw\.com\/api\/v\d\/user\/my-center\? 'delpaths([["data","func_area",1]]) | delpaths([["data","func_area",2]])'
 
 [Map Local]
 # 原模块 Map Local

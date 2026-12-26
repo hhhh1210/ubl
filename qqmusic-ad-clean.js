@@ -175,11 +175,12 @@ function finishProtoNoAd(reason, marker) {
 
 function requestFingerprint(request, bodyText) {
   const headers = request && request.headers;
+  const ua = getHeader(headers, 'User-Agent');
   return [
     request && request.url,
     bodyText,
-    getHeader(headers, 'User-Agent'),
-    decodeURIComponentSafe(getHeader(headers, 'User-Agent')),
+    ua,
+    decodeURIComponentSafe(ua),
     getHeader(headers, 'app-name'),
     getHeader(headers, 'app-id'),
   ].join('\n');
@@ -243,50 +244,16 @@ function cleanGdtExapp(requestText, responseText) {
   return payload;
 }
 
-function clearArrayField(payload, name, state) {
-  if (Array.isArray(payload[name]) && payload[name].length !== 0) {
-    payload[name] = [];
-    state.changed = true;
-  } else if (!Array.isArray(payload[name])) {
-    payload[name] = [];
-    state.changed = true;
+// Clear position metadata too: QQ Music can show a popup even with empty creatives.
+function cleanTmeGetInfo(payload) {
+  for (const key of ['rpt_msg_pos_ad_info', 'rpt_msg_neg_feedback', 'ad_cache_list', 'conf_update_time']) {
+    payload[key] = [];
   }
-}
-
-function setPayloadField(payload, name, value, state) {
-  if (payload[name] !== value) {
-    payload[name] = value;
-    state.changed = true;
-  }
-}
-
-function cleanTmeGetInfo(payload, state) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    return payload;
-  }
-
-  // QQMusic 20.5.0 still reads "no ad" position metadata from getInfo even when
-  // rpt_msg_ad_info is empty.  The IPA points to TMEHippyAdManagerModule / FreeModeDialog
-  // using these positions (300201/300909*) to drive splash/free-mode/reward popups, so
-  // remove the whole position list instead of only clearing nested ad creatives.
-  clearArrayField(payload, 'rpt_msg_pos_ad_info', state);
-  clearArrayField(payload, 'rpt_msg_neg_feedback', state);
-  clearArrayField(payload, 'ad_cache_list', state);
-  clearArrayField(payload, 'conf_update_time', state);
-
-  setPayloadField(payload, 'ret', 0, state);
-  setPayloadField(payload, 'msg', '', state);
-  setPayloadField(payload, 'ad_channel_id', 0, state);
-  setPayloadField(payload, 'req_type', 0, state);
-  setPayloadField(payload, 'seq', 0, state);
-  setPayloadField(payload, 'piano_error', 0, state);
-  setPayloadField(payload, 'use_local_clock', 0, state);
-  setPayloadField(payload, 'disable_feature_splash', 1, state);
-  setPayloadField(payload, 'dynamic_splash_ecpm_floor', 0, state);
-  setPayloadField(payload, 'local_cache_pick', 0, state);
-  setPayloadField(payload, 'gdt_contract_splash_pak', '', state);
-  setPayloadField(payload, 'gdt_contract_splash_pak_ver', '', state);
-  return payload;
+  Object.assign(payload, {
+    ret: 0, msg: '', ad_channel_id: 0, req_type: 0, seq: 0, piano_error: 0,
+    use_local_clock: 0, disable_feature_splash: 1, dynamic_splash_ecpm_floor: 0,
+    local_cache_pick: 0, gdt_contract_splash_pak: '', gdt_contract_splash_pak_ver: ''
+  });
 }
 
 try {
@@ -295,15 +262,23 @@ try {
   const argument = typeof $argument === 'string' ? $argument : '';
   const urlInfo = parseUrl(request.url);
   const requestText = bodyToText(request.body);
-  const responseText = bodyToText(response.body);
   const isQQMusic = isQQMusicRequest(request, requestText);
   let handled = false;
 
   if (urlInfo.host === 'us.l.qq.com' && urlInfo.path === '/exapp') {
-    if (isQQMusic && /(?:^|&)phase=gdt-exapp-request(?:&|$)/.test(argument)) {
+    // Surge runs one request script per URL. Recognize the verified Huya splash here
+    // when the core module wins the shared /exapp match.
+    const requestPhase = /(?:^|&)phase=gdt-exapp-request(?:&|$)/.test(argument);
+    if (requestPhase && /(?:^|&)posid=3026774105282411(?:&|$)/.test(requestText) &&
+        /com(?:%2e|\.)yy(?:%2e|\.)kiwi(?![\w.]|%2e)/i.test(requestText) &&
+        /hostappid(?:%22%3A%22|"?\s*[:=]\s*"?)1112179873(?!\d)/i.test(requestText)) {
+      done({response: {status: 200, headers: {'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store', 'X-uBO-Huya': 'gdt-exapp-request-nofill-1'},
+        body: JSON.stringify(noGdtExappPayload())}});
+    } else if (requestPhase && isQQMusic) {
       finishDirectJson('QQMusic GDT exapp request emptied', noGdtExappPayload(), 'gdt-exapp-request-empty-2');
     } else if (isQQMusic) {
-      const payload = cleanGdtExapp(requestText, responseText);
+      const payload = cleanGdtExapp(requestText, bodyToText(response.body));
       if (payload !== undefined) {
         finishJson('QQMusic GDT exapp response no-fill', payload, 'gdt-exapp-nofill-3');
       } else {
@@ -327,10 +302,9 @@ try {
   }
 
   if (handled === false && isQQMusic && urlInfo.host === 'tmead.y.qq.com' && urlInfo.path === '/maproxy/getInfo') {
-    const payload = parseMaybeJson(responseText);
+    const payload = parseMaybeJson(bodyToText(response.body));
     if (payload !== undefined) {
-      const state = { changed: false };
-      cleanTmeGetInfo(payload, state);
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) cleanTmeGetInfo(payload);
       finishJson('QQMusic TME getInfo no-fill', payload, 'tme-getinfo-nofill-1');
     } else {
       done({});

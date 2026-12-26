@@ -22,26 +22,21 @@
     });
   }
 
-  function b64EncodeUtf8(str) {
-    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-    const bytes = [];
-    str = unescape(encodeURIComponent(str));
-    for (let i = 0; i < str.length; i++) bytes.push(str.charCodeAt(i));
+  // Settings contain ASCII only. Encode directly without a temporary byte array.
+  function encodeSetting(value) {
+    const str = JSON.stringify(value);
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let out = "";
-    for (let i = 0; i < bytes.length; i += 3) {
-      const a = bytes[i];
-      const b = i + 1 < bytes.length ? bytes[i + 1] : NaN;
-      const c = i + 2 < bytes.length ? bytes[i + 2] : NaN;
-      const triplet = (a << 16) | ((b || 0) << 8) | (c || 0);
-      out += chars[(triplet >> 18) & 63];
-      out += chars[(triplet >> 12) & 63];
-      out += isNaN(b) ? "=" : chars[(triplet >> 6) & 63];
-      out += isNaN(c) ? "=" : chars[triplet & 63];
+    for (let i = 0; i < str.length; i += 3) {
+      const n = str.charCodeAt(i) << 16 | str.charCodeAt(i + 1) << 8 | str.charCodeAt(i + 2);
+      out += chars[n >>> 18] + chars[(n >>> 12) & 63] +
+        (i + 1 < str.length ? chars[(n >>> 6) & 63] : "=") +
+        (i + 2 < str.length ? chars[n & 63] : "=");
     }
     return out;
   }
 
-  function noAdGdtSetting(original) {
+  function noAdGdtSetting() {
     const cleanSdkSetting = {
       perfRate: 0,
       reportRate: 0,
@@ -82,15 +77,15 @@
     };
     return {
       ret: 0,
-      seq: original.seq || 0,
-      suid: original.suid || "",
-      sig: original.sig || {},
-      ebid: original.ebid || "",
+      seq: 0,
+      suid: "",
+      sig: {},
+      ebid: "",
       setting: {
-        sdk: b64EncodeUtf8(JSON.stringify(cleanSdkSetting)),
-        app: b64EncodeUtf8(JSON.stringify({
+        sdk: encodeSetting(cleanSdkSetting),
+        app: encodeSetting({
           "5035917038257268": { dynamic_use_lgt: 0 }
-        }))
+        })
       }
     };
   }
@@ -125,7 +120,7 @@
   try {
     if (/phase=gdt-setting-request/.test(arg)) {
       if (!isHuyaGdtSettingRequest()) return $done({});
-      return finishDirectJson(noAdGdtSetting({}), "gdt-setting-request-clean-3");
+      return finishDirectJson(noAdGdtSetting(), "gdt-setting-request-clean-3");
     }
     if (/phase=gdt-exapp-request/.test(arg)) return cleanGdtExappRequest();
     return $done({});

@@ -41,13 +41,11 @@ function getHeader(headers, target) {
 
 function bytesToText(bytes) {
   let out = '';
-  let escaped = '';
   for (let i = 0; i < bytes.length; i++) {
     out += String.fromCharCode(bytes[i] & 0xff);
-    escaped += '%' + ('0' + (bytes[i] & 0xff).toString(16)).slice(-2);
   }
   try {
-    return decodeURIComponent(escaped);
+    return decodeURIComponent(escape(out));
   } catch (error) {
     return out;
   }
@@ -321,18 +319,6 @@ function noFillGdtPayload(body, originalPayload) {
   };
 }
 
-function noShieldPayload(originalPayload) {
-  const payload = originalPayload && typeof originalPayload === 'object' && !Array.isArray(originalPayload)
-    ? originalPayload
-    : { errno: 0, errmsg: '' };
-  if (!payload.data || typeof payload.data !== 'object' || Array.isArray(payload.data)) {
-    payload.data = {};
-  }
-  payload.data.dashboardLink = '';
-  payload.data.shieldInfo = [];
-  return payload;
-}
-
 const DISABLE_TOGGLES = new Set([
   'HTTP_DNS_KFLOWER_PSNGER',
   'isUseHTTPDNS',
@@ -379,6 +365,7 @@ const URL_FIELDS = ['url', 'link', 'landing_url', 'landingUrl', 'jump_url', 'jum
 
 function isMarketingDescriptor(item) {
   for (const key of DESCRIPTOR_FIELDS) {
+    if (item[key] == null) continue;
     const text = stringValue(item[key]);
     if (MARKETING_NAME_RE.test(text) || MARKETING_KEY_RE.test(text)) return true;
     if (!/^(?:type|name)$/.test(key) && /盲盒|营销弹窗/.test(text)) return true;
@@ -387,7 +374,7 @@ function isMarketingDescriptor(item) {
   // promotion descriptor before using Chinese display text as evidence.
   if (/盲盒|营销弹窗/.test(stringValue(item.title)) &&
       ['resource_name', 'resourceName', 'template_name', 'templateName', 'api_tpl_name', 'apiTplName', 'prod_key'].some(key => Boolean(item[key]))) return true;
-  return URL_FIELDS.some(key => MARKETING_URL_RE.test(decodeSafe(stringValue(item[key]))));
+  return URL_FIELDS.some(key => item[key] && MARKETING_URL_RE.test(decodeSafe(stringValue(item[key]))));
 }
 
 function emptyLike(value) {
@@ -399,50 +386,21 @@ function emptyLike(value) {
   return value;
 }
 
-function itemText(item) {
-  if (!item || typeof item !== 'object') {
-    return stringValue(item);
-  }
-  const fields = [
-    item.resource_name,
-    item.resourceName,
-    item.position_name,
-    item.positionName,
-    item.component_name,
-    item.componentName,
-    item.cname,
-    item.popup_type,
-    item.popupType,
-    item.api_tpl_name,
-    item.apiTplName,
-    item.api_com_name,
-    item.apiComName,
-    item.title,
-    item.T,
-    item.tpl,
-    item.template_name,
-    item.templateName,
-    item.image,
-    item.img,
-    item.icon,
-    item.file_url,
-    item.fileUrl,
-    item.url,
-    item.link,
-    item.landing_url,
-    item.landingUrl,
-    item.custom_channel,
-    item.customChannel,
-    item.channel_id,
-    item.channelId,
-    item.entrance_channel,
-    item.entranceChannel,
-  ];
-  return fields.map(stringValue).join(' ');
+const LEGACY_FIELDS = [
+  'resource_name', 'resourceName', 'position_name', 'positionName', 'component_name',
+  'componentName', 'cname', 'popup_type', 'popupType', 'api_tpl_name', 'apiTplName',
+  'api_com_name', 'apiComName', 'title', 'T', 'tpl', 'template_name', 'templateName',
+  'image', 'img', 'icon', 'file_url', 'fileUrl', 'url', 'link', 'landing_url',
+  'landingUrl', 'custom_channel', 'customChannel', 'channel_id', 'channelId',
+  'entrance_channel', 'entranceChannel'
+];
+
+function hasBadValue(item) {
+  return LEGACY_FIELDS.some(key => item[key] != null && BAD_VALUE_RE.test(stringValue(item[key])));
 }
 
 function isBadItem(item, legacy) {
-  if (!item || typeof item !== 'object') {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
     return false;
   }
   const resourceId = stringValue(item.resource_id || item.resourceId || item.rid);
@@ -464,7 +422,7 @@ function isBadItem(item, legacy) {
     (legacy !== false && (BAD_IDS.has(resourceId) ||
     BAD_IDS.has(unitId) ||
     BAD_COMPONENT_IDS.has(componentId) ||
-    BAD_VALUE_RE.test(itemText(item))));
+    hasBadValue(item)));
 }
 
 function patchJsonFlag(object, key, flag, value, state) {
@@ -530,12 +488,7 @@ function patchToggle(object, state) {
   }
 }
 
-function cleanStringJson(text, state) {
-  const trimmed = String(text || '').trim();
-  if (!/^[\[{]/.test(trimmed)) {
-    return text;
-  }
-  const parsed = parseJson(trimmed);
+function cleanStringJson(text, state, parsed = /^\s*[\[{]/.test(text) ? parseJson(text) : undefined) {
   if (parsed === undefined) {
     return text;
   }
@@ -554,12 +507,12 @@ function cleanArray(array, state) {
   const out = [];
   for (const item of array) {
     if (typeof item === 'string') {
-      const parsed = parseJson(item);
+      const parsed = /^\s*[\[{]/.test(item) ? parseJson(item) : null;
       if (isBadItem(parsed, state.legacy) || MARKETING_NAME_RE.test(item) || MARKETING_URL_RE.test(decodeSafe(item))) {
         state.changed = true;
         continue;
       }
-      const cleaned = cleanStringJson(item, state);
+      const cleaned = parsed ? cleanStringJson(item, state, parsed) : item;
       if (state.legacy !== false && BAD_VALUE_RE.test(cleaned)) {
         state.changed = true;
         continue;
@@ -586,7 +539,10 @@ function cleanObject(object, state) {
     if (MARKETING_KEY_RE.test(key) || MARKETING_NAME_RE.test(key)) {
       const empty = emptyLike(object[key]);
       out[key] = empty;
-      if (JSON.stringify(empty) !== JSON.stringify(object[key])) state.changed = true;
+      const old = object[key];
+      const changed = Array.isArray(old) ? old.length > 0 :
+        old && typeof old === 'object' ? Object.keys(old).length > 0 : old !== empty;
+      if (changed) state.changed = true;
       continue;
     }
     if (BAD_KEY_RE.test(key)) {
@@ -631,14 +587,20 @@ function cleanJsonPayload(payload, legacy) {
   return { cleaned, changed: state.changed };
 }
 
-function cleanMarketingResponse(response, reason, marker, legacy) {
+function readSuccessfulJson(response) {
   const status = Number(response.status || response.statusCode || 200);
-  if (status < 200 || status >= 300) return done({});
+  if (!(status >= 200 && status < 300)) return;
   const payload = parseJson(bodyToText(response.body));
-  if (!payload || typeof payload !== 'object') return done({});
+  if (!payload || typeof payload !== 'object') return;
   for (const key of ['errno', 'code', 'ret', 'errcode']) {
-    if (payload[key] !== undefined && Number(payload[key]) !== 0) return done({});
+    if (payload[key] !== undefined && Number(payload[key]) !== 0) return;
   }
+  return payload;
+}
+
+function cleanMarketingResponse(response, reason, marker, legacy) {
+  const payload = readSuccessfulJson(response);
+  if (!payload) return done({});
   const result = cleanJsonPayload(payload, legacy);
   if (!result.changed) return done({});
   console.log(`uBO Huaxiaozhu ad clean: ${reason}`);
@@ -668,20 +630,22 @@ try {
 
   if (handled === false && /(?:^|&)phase=toggles-response(?:&|$)/.test(argument) && isToggleEndpoint(urlInfo)) {
     markApp('toggles marker refreshed');
-    const payload = parseJson(bodyToText(response.body) || '{}') || {};
-    const result = cleanJsonPayload(payload);
-    if (result.changed) {
-      finishJson('startup/home popup toggles cleaned', result.cleaned, 'toggles-lite-clean-1');
-    } else {
-      done({});
-    }
+    cleanMarketingResponse(response, 'startup/home popup toggles cleaned', 'toggles-lite-clean-1');
     handled = true;
   }
 
   if (handled === false && /(?:^|&)phase=sec-guard(?:&|$)/.test(argument) && isShieldEndpoint(urlInfo)) {
     markApp('safety shield marker refreshed');
-    const payload = parseJson(bodyToText(response.body) || '{}') || {};
-    finishJson('safety shield promo emptied', noShieldPayload(payload), 'sec-guard-empty-1');
+    const payload = readSuccessfulJson(response);
+    const items = payload && payload.data && payload.data.shieldInfo;
+    const kept = Array.isArray(items) && items.filter(item =>
+      !item || typeof item !== 'object' || !isMarketingDescriptor(item));
+    if (!kept || kept.length === items.length) {
+      done({});
+    } else {
+      payload.data.shieldInfo = kept;
+      done({ headers: buildHeaders(response.headers, 'sec-guard-filter-2', 'application/json; charset=utf-8'), body: JSON.stringify(payload) });
+    }
     handled = true;
   }
 
